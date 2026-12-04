@@ -437,9 +437,50 @@ if (what === "lists" || what === "all") {
     report("a refused move is announced", said === `Not saved, position 2 of ${before.length}.`, said);
     await open();
 
+    // --- Moves without dragging (WCAG 2.5.7) ----------------------------------------------------------------
+    await open();
+    const rowAt = i => `document.querySelectorAll("#status-list > .widget-gallery-item")[${i}]`;
+    const menuMove = (i, choice) => page.evaluate(`window.harness.move(${rowAt(i)}, ${JSON.stringify(choice)})`);
+    before = await order(STATUS);
+    await menuMove(1, "down");
+    end = await settled(STATUS);
+    let expected = before.slice();
+    expected.splice(2, 0, expected.splice(1, 1)[0]);
+    report("menu: Move down", end.order.join("|") === expected.join("|") && end.styles === 0, end.order.join(" | "));
+    await menuMove(3, "first");
+    end = await settled(STATUS);
+    expected.splice(0, 0, expected.splice(3, 1)[0]);
+    report("menu: Move to top", end.order.join("|") === expected.join("|") && end.styles === 0, end.order.join(" | "));
+    await menuMove(0, "last");
+    end = await settled(STATUS);
+    expected.push(expected.shift());
+    report("menu: Move to bottom", end.order.join("|") === expected.join("|") && end.styles === 0, end.order.join(" | "));
+    said = await live();
+    report("menu: the move is announced", said === `Dropped at position ${expected.length} of ${expected.length}.`, said);
+    const firstOptions = await page.evaluate(`window.harness.moveOptions(${rowAt(0)})`);
+    report("menu: knows the place of the row", firstOptions && firstOptions.index === 0 && firstOptions.count === expected.length, JSON.stringify(firstOptions));
+
     // --- Between lists --------------------------------------------------------------------------------------
     const cards = lane => `#board .lane:nth-child(${lane}) .widget-gallery-item`;
     const lanes = () => page.evaluate(() => window.harness.lanes().join(" "));
+    {
+        await page.evaluate(() => document.querySelector("#board").scrollIntoView({ block: "center" }));
+        const lanesBefore = await lanes();
+        const options = await page.evaluate(() => window.harness.moveOptions(document.querySelector("#board .lane:nth-child(1) .widget-gallery-item")));
+        report("menu: offers the other lanes by name", options && options.zones.length === 4, JSON.stringify(options));
+        await page.evaluate(() => window.harness.move(document.querySelector("#board .lane:nth-child(1) .widget-gallery-item"), "#board .lane:nth-child(2)"));
+        await page.waitForTimeout(1500);
+        await settled("#board .lane:nth-child(2) .widget-gallery-item");
+        const lanesAfter = await lanes();
+        const count = (text, i) => Number(text.split(" ")[i].split(":")[1]);
+        const left = await page.evaluate(() => window.robot.leftovers());
+        report(
+            "menu: Move to another lane",
+            count(lanesAfter, 0) === count(lanesBefore, 0) - 1 && count(lanesAfter, 1) === count(lanesBefore, 1) + 1 && left.styles === 0 && left.copies === 0,
+            `${lanesBefore} -> ${lanesAfter} ${JSON.stringify(left)}`
+        );
+        await open();
+    }
     await page.evaluate(() => document.querySelector("#board").scrollIntoView({ block: "center" }));
     const centre = async selector => page.evaluate(sel => window.robot.middle(document.querySelector(sel)), selector);
     const card = await page.evaluate(sel => window.robot.nameOf(document.querySelector(sel)), cards(1));

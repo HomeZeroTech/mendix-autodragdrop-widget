@@ -21,6 +21,7 @@ export function getProperties(values: DragDropPreviewProps, defaultProperties: P
             "rowSelector",
             "handleLabel",
             "zoneKey",
+            "zoneLabel",
             "zoneTarget",
             "targetSelector",
             "content",
@@ -42,7 +43,14 @@ export function getProperties(values: DragDropPreviewProps, defaultProperties: P
         ]);
     }
     if (values.role === "handle") {
-        hidePropertiesIn(defaultProperties, values, ["zoneKey", "zoneTarget", "targetSelector", "content", "onZoneDrop"]);
+        hidePropertiesIn(defaultProperties, values, [
+            "zoneKey",
+            "zoneLabel",
+            "zoneTarget",
+            "targetSelector",
+            "content",
+            "onZoneDrop"
+        ]);
     }
     // A drop zone is one or the other: an element around the widget, or the widget's own content.
     if (values.zoneTarget === "selector") {

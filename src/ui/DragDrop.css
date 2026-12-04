@@ -142,3 +142,41 @@ html.dragdrop-active * {
     cursor: not-allowed;
     background: none;
 }
+
+/* --- The move menu (a click on the six dots) ---------------------------------------------------------- */
+
+.dragdrop-menu {
+    position: fixed;
+    z-index: 10000;
+    min-width: 180px;
+    padding: 4px;
+    border: 1px solid var(--dragdrop-menu-border, #d0d5dd);
+    border-radius: 8px;
+    background: var(--dragdrop-menu-background, #fff);
+    color: var(--dragdrop-menu-color, #101828);
+    box-shadow: 0 12px 28px rgba(16, 24, 40, 0.16), 0 2px 6px rgba(16, 24, 40, 0.08);
+    font-size: 14px;
+    line-height: 20px;
+}
+
+.dragdrop-menu-item {
+    padding: 6px 10px;
+    border-radius: 4px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.dragdrop-menu-item:hover,
+.dragdrop-menu-item:focus {
+    background: var(--dragdrop-handle-hover-background, rgba(16, 24, 40, 0.06));
+}
+
+.dragdrop-menu-item:focus-visible {
+    outline: 2px solid var(--dragdrop-focus-color, #1570ef);
+    outline-offset: -2px;
+}
+
+.dragdrop-menu-item[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: default;
+}

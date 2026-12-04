@@ -102,6 +102,7 @@ An empty list needs a drop zone around it. If the zone holds more than one list,
 | General | Row (CSS selector) | The element that moves, when it is not the list item the widget sits in |
 | General | Handle label | Screen reader text and tooltip; empty = a built-in Dutch, German or English text |
 | General | Zone key, Drop zone is, Element (CSS selector), Content | For the Drop zone role, see above |
+| General | Zone name | Drop zone: its name in the move menu and in what screen readers hear; empty = the zone key |
 | Events | On drop | Automatic: Save changes. Manual: your flow |
 | Events | On drop in zone | Drop zone: action with the zone as context |
 | Animation | Animate list changes | Animate the list whenever it changes, not only after a drag (default on) |
@@ -120,6 +121,11 @@ Behaviour worth knowing:
   The arrows follow the list: Up and Down in a list that runs down, Left and Right in one that runs sideways, all
   four in a wrapping grid (Up and Down by a whole line). While a row is picked up, the list around it does not
   get those keys, so a Gallery or Data grid 2 does not move the focus away.
+- **Without dragging**: a click or tap on the six dots (without moving) opens a small menu: Move up, Move down,
+  Move to top, Move to bottom, and Move to each other drop zone of the group (named by its **Zone name**). With the
+  keyboard it opens with Shift+F10, the context menu key or Alt+Down. This is the single-pointer way WCAG 2.2
+  (2.5.7) asks for; dragging itself works as before. The menu's colours: `--dragdrop-menu-background`,
+  `--dragdrop-menu-color`, `--dragdrop-menu-border`.
 - **Screen readers** hear what happens: "Picked up, position 2 of 8", every move, the drop, a cancel, and a move
   the server refused. The grip tells how to use it, and shows as pressed while its row is picked up. The texts are
   built in, in Dutch, German and English. Put the row's name in **Handle label** (for example `Move {Name}`), so

@@ -17,6 +17,8 @@ export interface MoveEvent {
     count: number;
     /** True when the row went to, or is over, another list than the one it came from. */
     otherList: boolean;
+    /** The name of the drop zone the row is in or goes to (its label, else its key); empty without drop zones. */
+    list: string;
 }
 
 const REGION_ID = "dragdrop-live-region";

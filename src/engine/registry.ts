@@ -52,6 +52,8 @@ export interface ItemOptions {
 export interface ZoneOptions {
     group: string;
     key: string;
+    /** The zone's name in a row's move menu (for example a lane's title). Empty: its key is used. */
+    label?: string;
     disabled: boolean;
     optimistic: boolean;
     animate: boolean;

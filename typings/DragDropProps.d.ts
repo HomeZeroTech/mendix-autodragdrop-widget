@@ -36,6 +36,7 @@ export interface DragDropContainerProps {
     rowSelector: string;
     handleLabel?: DynamicValue<string>;
     zoneKey?: DynamicValue<string>;
+    zoneLabel?: DynamicValue<string>;
     zoneTarget: ZoneTargetEnum;
     targetSelector: string;
     content?: ReactNode;
@@ -83,6 +84,7 @@ export interface DragDropPreviewProps {
     rowSelector: string;
     handleLabel: string;
     zoneKey: string;
+    zoneLabel: string;
     zoneTarget: ZoneTargetEnum;
     targetSelector: string;
     content: { widgetCount: number; renderer: ComponentType<{ children: ReactNode; caption?: string }> };

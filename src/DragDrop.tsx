@@ -1,4 +1,4 @@
-import { ReactElement, RefObject, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { ReactElement, RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import Big from "big.js";
 import { ActionValue } from "mendix";
 import { DragDropContainerProps } from "../typings/DragDropProps";
@@ -9,6 +9,7 @@ import {
     EASINGS,
     ItemHandle,
     ItemOptions,
+    MoveChoice,
     MoveEvent,
     registerItem,
     registerZone,
@@ -16,6 +17,7 @@ import {
     ZoneOptions
 } from "./engine";
 import { Grip } from "./components/Grip";
+import { MoveMenu, MoveMenuItem } from "./components/MoveMenu";
 import "./ui/DragDrop.css";
 
 /**
@@ -96,9 +98,36 @@ const LOCKED_LABELS: Record<string, string> = {
 };
 
 const INSTRUCTIONS: Record<string, string> = {
-    nl: "Druk op Spatie of Enter om op te pakken en gebruik dan de pijltjestoetsen om te verplaatsen.",
-    de: "Drücken Sie die Leertaste oder Eingabe zum Aufnehmen und verschieben Sie dann mit den Pfeiltasten.",
-    en: "Press Space or Enter to pick up, then use the arrow keys to move."
+    nl: "Druk op Spatie of Enter om op te pakken en gebruik dan de pijltjestoetsen om te verplaatsen. Shift+F10 opent een menu met meer verplaatsingen.",
+    de: "Drücken Sie die Leertaste oder Eingabe zum Aufnehmen und verschieben Sie dann mit den Pfeiltasten. Umschalt+F10 öffnet ein Menü mit weiteren Verschiebungen.",
+    en: "Press Space or Enter to pick up, then use the arrow keys to move. Shift+F10 opens a menu with more moves."
+};
+
+interface MenuTexts {
+    up: string;
+    down: string;
+    first: string;
+    last: string;
+    /** {list} is the name of the drop zone. */
+    zone: string;
+}
+
+const MENU: Record<string, MenuTexts> = {
+    nl: {
+        up: "Eén omhoog",
+        down: "Eén omlaag",
+        first: "Helemaal bovenaan",
+        last: "Helemaal onderaan",
+        zone: "Naar {list}"
+    },
+    de: {
+        up: "Eins nach oben",
+        down: "Eins nach unten",
+        first: "Ganz nach oben",
+        last: "Ganz nach unten",
+        zone: "Nach {list}"
+    },
+    en: { up: "Move up", down: "Move down", first: "Move to top", last: "Move to bottom", zone: "Move to {list}" }
 };
 
 type Announcements = Record<MoveEvent["kind"] | "otherList", string>;
@@ -109,7 +138,7 @@ const ANNOUNCEMENTS: Record<string, Announcements> = {
         lift: "Opgepakt, positie {position} van {count}. Verplaats met de pijltjestoetsen, zet neer met Spatie of Enter, annuleer met Escape.",
         move: "Positie {position} van {count}.",
         drop: "Neergezet op positie {position} van {count}.",
-        otherList: "Neergezet in een andere lijst, positie {position} van {count}.",
+        otherList: "Verplaatst naar {list}, positie {position} van {count}.",
         cancel: "Verplaatsen geannuleerd, terug op positie {position} van {count}.",
         refused: "Het verplaatsen is niet opgeslagen. Terug op positie {position} van {count}."
     },
@@ -117,7 +146,7 @@ const ANNOUNCEMENTS: Record<string, Announcements> = {
         lift: "Aufgenommen, Position {position} von {count}. Mit den Pfeiltasten verschieben, mit Leertaste oder Eingabe ablegen, mit Escape abbrechen.",
         move: "Position {position} von {count}.",
         drop: "Abgelegt an Position {position} von {count}.",
-        otherList: "In einer anderen Liste abgelegt, Position {position} von {count}.",
+        otherList: "Nach {list} verschoben, Position {position} von {count}.",
         cancel: "Verschieben abgebrochen, zurück an Position {position} von {count}.",
         refused: "Die Verschiebung wurde nicht gespeichert. Zurück an Position {position} von {count}."
     },
@@ -125,7 +154,7 @@ const ANNOUNCEMENTS: Record<string, Announcements> = {
         lift: "Picked up, position {position} of {count}. Use the arrow keys to move, Space or Enter to drop, Escape to cancel.",
         move: "Position {position} of {count}.",
         drop: "Dropped at position {position} of {count}.",
-        otherList: "Dropped in another list, position {position} of {count}.",
+        otherList: "Moved to {list}, position {position} of {count}.",
         cancel: "Move cancelled, back at position {position} of {count}.",
         refused: "The move was not saved. Back at position {position} of {count}."
     }
@@ -148,7 +177,10 @@ function builtIn<T>(labels: Record<string, T>): T {
 function describeMove(event: MoveEvent): string {
     const texts = builtIn(ANNOUNCEMENTS);
     const template = event.kind === "drop" && event.otherList ? texts.otherList : texts[event.kind];
-    return template.replace("{position}", String(event.position)).replace("{count}", String(event.count));
+    return template
+        .replace("{list}", event.list || "?")
+        .replace("{position}", String(event.position))
+        .replace("{count}", String(event.count));
 }
 
 function classes(...names: Array<string | undefined>): string {
@@ -190,6 +222,7 @@ function RowHandle(props: DragDropContainerProps): ReactElement {
     const registration = useRef<ItemHandle | null>(null);
     const owner = useRef<HTMLElement | null>(null);
     const instructionsId = useId();
+    const [menu, setMenu] = useState<MoveMenuItem[] | null>(null);
     const saving = useRef<PendingSave | null>(null);
     const latest = useRef(props);
     latest.current = props;
@@ -327,42 +360,109 @@ function RowHandle(props: DragDropContainerProps): ReactElement {
 
     useActionFinished(props.onDrop, owner);
 
+    /** The moves this row can make now, for the menu; null when it cannot be moved now. */
+    const openMenu = (): void => {
+        const moves = registration.current && !disabled ? registration.current.moveOptions() : null;
+        if (!moves || moves.index < 0) {
+            return;
+        }
+        const texts = builtIn(MENU);
+        const first = moves.index === 0;
+        const last = moves.index === moves.count - 1;
+        setMenu([
+            { label: texts.up, choice: "up", disabled: first },
+            { label: texts.down, choice: "down", disabled: last },
+            { label: texts.first, choice: "first", disabled: first },
+            { label: texts.last, choice: "last", disabled: last },
+            ...moves.zones.map(zone => ({
+                label: texts.zone.replace("{list}", zone.label || "?"),
+                choice: { zone: zone.el } as MoveChoice,
+                disabled: false
+            }))
+        ]);
+    };
+
     return (
-        <span
-            ref={anchor}
-            className={classes(
-                "dragdrop-handle",
-                grip ? undefined : "dragdrop-handle--hidden",
-                locked ? "dragdrop-handle--locked" : undefined,
-                props.class
-            )}
-            style={props.style}
-            role="button"
-            // Also when the row cannot be moved: a keyboard user then still hears why (the label says so).
-            tabIndex={props.tabIndex ?? 0}
-            aria-label={label}
-            aria-describedby={disabled ? undefined : instructionsId}
-            aria-disabled={disabled || undefined}
-            aria-pressed={disabled ? undefined : false}
-            title={label}
-            onKeyDown={event => {
-                if (registration.current) {
-                    registration.current.keyDown(event.nativeEvent);
-                    // A key the drag used is not also a key for the list around it: a Gallery or Data grid 2 moves
-                    // the focus to the next row on an arrow key, which would end the drag.
-                    if (event.nativeEvent.defaultPrevented) {
+        <>
+            <span
+                ref={anchor}
+                className={classes(
+                    "dragdrop-handle",
+                    grip ? undefined : "dragdrop-handle--hidden",
+                    locked ? "dragdrop-handle--locked" : undefined,
+                    props.class
+                )}
+                style={props.style}
+                role="button"
+                // Also when the row cannot be moved: a keyboard user then still hears why (the label says so).
+                tabIndex={props.tabIndex ?? 0}
+                aria-label={label}
+                aria-describedby={disabled ? undefined : instructionsId}
+                aria-disabled={disabled || undefined}
+                aria-pressed={disabled ? undefined : false}
+                aria-haspopup={disabled ? undefined : "menu"}
+                aria-expanded={disabled ? undefined : menu !== null}
+                title={label}
+                onKeyDown={event => {
+                    const key = event.nativeEvent;
+                    // The usual keys for a context menu; Alt+Down as on a menu button.
+                    if (
+                        key.key === "ContextMenu" ||
+                        (key.shiftKey && key.key === "F10") ||
+                        (key.altKey && key.key === "ArrowDown")
+                    ) {
+                        event.preventDefault();
                         event.stopPropagation();
+                        openMenu();
+                        return;
                     }
-                }
-            }}
-            onBlur={() => registration.current && registration.current.focusLost()}
-            onClick={event => event.stopPropagation()}
-        >
-            <Grip />
-            <span id={instructionsId} className="dragdrop-visually-hidden">
-                {builtIn(INSTRUCTIONS)}
+                    if (registration.current) {
+                        registration.current.keyDown(event.nativeEvent);
+                        // A key the drag used is not also a key for the list around it: a Gallery or Data grid 2 moves
+                        // the focus to the next row on an arrow key, which would end the drag.
+                        if (event.nativeEvent.defaultPrevented) {
+                            event.stopPropagation();
+                        }
+                    }
+                }}
+                onBlur={() => registration.current && registration.current.focusLost()}
+                onClick={event => {
+                    // A click without a drag (a drag never ends in a click): the moves as a menu, for whoever does not
+                    // drag. It is not the row's click either.
+                    event.stopPropagation();
+                    if (menu) {
+                        setMenu(null);
+                    } else {
+                        openMenu();
+                    }
+                }}
+                onContextMenu={event => {
+                    if (!disabled) {
+                        event.preventDefault();
+                        openMenu();
+                    }
+                }}
+            >
+                <Grip />
+                <span id={instructionsId} className="dragdrop-visually-hidden">
+                    {builtIn(INSTRUCTIONS)}
+                </span>
             </span>
-        </span>
+            {menu && anchor.current ? (
+                <MoveMenu
+                    anchor={anchor.current}
+                    label={label}
+                    items={menu}
+                    onClose={() => setMenu(null)}
+                    onChoose={choice => {
+                        setMenu(null);
+                        if (registration.current) {
+                            registration.current.move(choice);
+                        }
+                    }}
+                />
+            ) : null}
+        </>
     );
 }
 
@@ -381,6 +481,7 @@ function DropZone(props: DragDropContainerProps): ReactElement {
     const options = (): ZoneOptions => ({
         group: props.group,
         key: props.zoneKey && props.zoneKey.value ? props.zoneKey.value : "",
+        label: props.zoneLabel && props.zoneLabel.value ? props.zoneLabel.value : "",
         disabled: props.disabled ? props.disabled.value === true : false,
         optimistic: true,
         animate: props.animateChanges,
