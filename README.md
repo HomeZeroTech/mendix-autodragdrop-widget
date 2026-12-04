@@ -102,6 +102,7 @@ An empty list needs a drop zone around it. If the zone holds more than one list,
 | General | Row (CSS selector) | The element that moves, when it is not the list item the widget sits in |
 | General | Handle label | Screen reader text and tooltip; empty = a built-in Dutch, German or English text |
 | General | Zone key, Drop zone is, Element (CSS selector), Content | For the Drop zone role, see above |
+| General | Zone name | Drop zone: its name in the move menu and in what screen readers hear; empty = the zone key |
 | Events | On drop | Automatic: Save changes. Manual: your flow |
 | Events | On drop in zone | Drop zone: action with the zone as context |
 | Animation | Animate list changes | Animate the list whenever it changes, not only after a drag (default on) |
@@ -120,6 +121,18 @@ Behaviour worth knowing:
   The arrows follow the list: Up and Down in a list that runs down, Left and Right in one that runs sideways, all
   four in a wrapping grid (Up and Down by a whole line). While a row is picked up, the list around it does not
   get those keys, so a Gallery or Data grid 2 does not move the focus away.
+- **Without dragging**: a click or tap on the six dots (without moving) opens a small menu: Move up, Move down,
+  Move to top, Move to bottom, and Move to each other drop zone of the group (named by its **Zone name**). With the
+  keyboard it opens with Shift+F10, the context menu key or Alt+Down. This is the single-pointer way WCAG 2.2
+  (2.5.7) asks for; dragging itself works as before. The menu's colours: `--dragdrop-menu-background`,
+  `--dragdrop-menu-color`, `--dragdrop-menu-border`.
+- **Screen readers** hear what happens: "Picked up, position 2 of 8", every move, the drop, a cancel, and a move
+  the server refused. The grip tells how to use it, and shows as pressed while its row is picked up. The texts are
+  built in, in Dutch, German and English. Put the row's name in **Handle label** (for example `Move {Name}`), so
+  each grip has its own name.
+- **Focus** stays on the grip of the moved row after a keyboard drop, also when the list re-renders.
+- **Show six dots off** still leaves a grip for the keyboard: it is not drawn, but it shows when it gets the focus.
+- **A row that may not be moved** keeps its grip in the tab order, so a keyboard user hears why.
 - **Escape** during a mouse or touch drag puts the row back.
 - **Duration and Animation flow** also set the speed of the drag itself, so they stay in use when Animate list
   changes is off. The pair applies to everything that moves in the list: rows making room during a drag, the dropped
@@ -140,6 +153,8 @@ Behaviour worth knowing:
 The widget's CSS is structural. Colours come from custom properties your theme can set:
 `--dragdrop-handle-color`, `--dragdrop-handle-hover-color`, `--dragdrop-handle-hover-background`,
 `--dragdrop-focus-color`, `--dragdrop-lift-shadow`, `--dragdrop-zone-over-outline`.
+The defaults meet WCAG 2.2 AA (1.4.11): the grip is `#667085` (5:1 on white) and the focus ring a solid 2px
+`#1570ef`. A lighter colour of your own may fall below the 3:1 a control needs.
 
 Hooks for app styles: `.dragdrop-handle`, `.dragdrop-handle--locked` (the user may not reorder), `.dragdrop-ghost`
 (the copy that follows the pointer), `.dragdrop-leaving` (the copy of a deleted row while it fades away),

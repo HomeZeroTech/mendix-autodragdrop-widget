@@ -85,6 +85,10 @@
                     <description>Key of this drop zone (e.g. toString($currentObject/StatusID)), passed to the drop actions as the zone a row came from or went to.</description>
                     <returnType type="String"/>
                 </property>
+                <property key="zoneLabel" type="textTemplate" required="false">
+                    <caption>Zone name</caption>
+                    <description>Optional. The name of this drop zone in the move menu of a row and in what screen readers hear, e.g. the title of the lane. Leave empty to use the zone key.</description>
+                </property>
                 <property key="zoneTarget" type="enumeration" defaultValue="selector">
                     <caption>Drop zone is</caption>
                     <description>What forms the drop zone. An element around this widget: place the widget anywhere inside the lane or group and name that element with a CSS selector. The content of this widget: place the list inside the widget; the widget draws a box around it and that box is the drop zone.</description>

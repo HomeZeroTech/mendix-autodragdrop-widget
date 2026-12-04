@@ -2,7 +2,15 @@
 // grid 2) and re-renders them the way React does: keyed nodes are kept and moved, and a row that goes to
 // another list is a new node there. A fake server applies each drop after a delay, or refuses it.
 
-import { actionFinished, EASINGS, registerItem, registerZone } from "./build/engine/index.js";
+import { actionFinished, EASINGS, registerItem as registerRow, registerZone } from "./build/engine/index.js";
+
+// Every row's registration, so a check can use the row's move menu (`harness.move`).
+const registrations = new Map();
+function registerItem(row, options) {
+    const registration = registerRow(row, options);
+    registrations.set(row, registration);
+    return registration;
+}
 
 // A page that is not on screen gets no animation frames, and the engine measures and follows the pointer in
 // them. harness.html?timers runs it on timers instead, so the harness can be driven in a hidden browser too.
@@ -49,7 +57,14 @@ const settings = {
 };
 
 /** Gives a row's options the widget's Timing settings, read from the toolbar each time the engine asks. */
+/** What the harness has a screen reader say, the way the widget does (in English only). */
+function describe(event) {
+    const where = `position ${event.position} of ${event.count}`;
+    return { lift: `Picked up, ${where}.`, move: `${where}.`, drop: `Dropped at ${where}.`, cancel: `Cancelled, ${where}.`, refused: `Not saved, ${where}.` }[event.kind];
+}
+
 function withTiming(options) {
+    options.describe = describe;
     return Object.defineProperties(options, {
         duration: { get: () => settings.duration, enumerable: true },
         easing: { get: () => settings.easing, enumerable: true }
@@ -451,6 +466,7 @@ lanes.forEach(lane => {
     registerZone(node, {
         group: "cards",
         key: lane.id,
+        label: lane.name,
         disabled: false,
         optimistic: true,
         animate: true,
@@ -636,5 +652,15 @@ window.harness = {
     statuses: () => statuses.map(status => `${status.seq}:${status.name}`),
     lanes: () => lanes.map(lane => `${lane.id}:${lane.cards.length}`),
     /** The saved list as the server has it: "sequence:name" in the order of the list. */
-    saved: () => autoItems.map(item => `${item.seq}:${item.name}`)
+    saved: () => autoItems.map(item => `${item.seq}:${item.name}`),
+    /** A move from the row's menu: "up", "down", "first", "last", or a CSS selector of the drop zone to go to. */
+    move: (row, choice) => {
+        const registration = registrations.get(row);
+        const zone = typeof choice === "string" && !["up", "down", "first", "last"].includes(choice) ? document.querySelector(choice) : null;
+        return registration ? registration.move(zone ? { zone } : choice) : false;
+    },
+    moveOptions: row => {
+        const options = registrations.get(row) && registrations.get(row).moveOptions();
+        return options ? { index: options.index, count: options.count, zones: options.zones.map(zone => zone.label) } : null;
+    }
 };
