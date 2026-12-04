@@ -2,6 +2,7 @@
 // drop zones in different lists (and different list items) all meet here.
 
 import { byDocumentOrder } from "./geometry";
+import type { MoveEvent } from "./announce";
 
 /** What the engine reports when a row is dropped at a new place. */
 export interface DropInfo {
@@ -44,6 +45,8 @@ export interface ItemOptions {
      * list's owner does the numbering itself, in its drop action.
      */
     assign: ((value: string, index: number, done: () => void) => boolean) | null;
+    /** What a screen reader user is told when this row is picked up, moved or put down. Null: nothing is said. */
+    describe?: ((event: MoveEvent) => string | undefined) | null;
 }
 
 export interface ZoneOptions {

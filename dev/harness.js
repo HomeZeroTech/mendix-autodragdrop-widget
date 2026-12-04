@@ -49,7 +49,14 @@ const settings = {
 };
 
 /** Gives a row's options the widget's Timing settings, read from the toolbar each time the engine asks. */
+/** What the harness has a screen reader say, the way the widget does (in English only). */
+function describe(event) {
+    const where = `position ${event.position} of ${event.count}`;
+    return { lift: `Picked up, ${where}.`, move: `${where}.`, drop: `Dropped at ${where}.`, cancel: `Cancelled, ${where}.`, refused: `Not saved, ${where}.` }[event.kind];
+}
+
 function withTiming(options) {
+    options.describe = describe;
     return Object.defineProperties(options, {
         duration: { get: () => settings.duration, enumerable: true },
         easing: { get: () => settings.easing, enumerable: true }

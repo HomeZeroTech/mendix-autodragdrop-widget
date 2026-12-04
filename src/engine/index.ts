@@ -7,6 +7,7 @@ import { ItemEntry, ItemOptions, items, ZoneEntry, ZoneOptions, zones } from "./
 import { forget, showRow } from "./motion";
 
 export type { DropInfo, ItemOptions, ZoneOptions } from "./registry";
+export type { MoveEvent } from "./announce";
 export { EASINGS } from "./motion";
 
 const ROW_ATTRIBUTE = "data-dragdrop-row";

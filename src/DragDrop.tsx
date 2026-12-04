@@ -1,4 +1,4 @@
-import { ReactElement, RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import { ReactElement, RefObject, useEffect, useId, useLayoutEffect, useRef } from "react";
 import Big from "big.js";
 import { ActionValue } from "mendix";
 import { DragDropContainerProps } from "../typings/DragDropProps";
@@ -9,6 +9,7 @@ import {
     EASINGS,
     ItemHandle,
     ItemOptions,
+    MoveEvent,
     registerItem,
     registerZone,
     ZoneHandle,
@@ -94,12 +95,60 @@ const LOCKED_LABELS: Record<string, string> = {
     en: "You don't have permission to change the order"
 };
 
-/** A built-in text in the language of the user's session. */
-function builtIn(labels: Record<string, string>): string {
+const INSTRUCTIONS: Record<string, string> = {
+    nl: "Druk op Spatie of Enter om op te pakken en gebruik dan de pijltjestoetsen om te verplaatsen.",
+    de: "Drücken Sie die Leertaste oder Eingabe zum Aufnehmen und verschieben Sie dann mit den Pfeiltasten.",
+    en: "Press Space or Enter to pick up, then use the arrow keys to move."
+};
+
+type Announcements = Record<MoveEvent["kind"] | "otherList", string>;
+
+/** What a screen reader says while a row moves. {position} and {count} are filled in. */
+const ANNOUNCEMENTS: Record<string, Announcements> = {
+    nl: {
+        lift: "Opgepakt, positie {position} van {count}. Verplaats met de pijltjestoetsen, zet neer met Spatie of Enter, annuleer met Escape.",
+        move: "Positie {position} van {count}.",
+        drop: "Neergezet op positie {position} van {count}.",
+        otherList: "Neergezet in een andere lijst, positie {position} van {count}.",
+        cancel: "Verplaatsen geannuleerd, terug op positie {position} van {count}.",
+        refused: "Het verplaatsen is niet opgeslagen. Terug op positie {position} van {count}."
+    },
+    de: {
+        lift: "Aufgenommen, Position {position} von {count}. Mit den Pfeiltasten verschieben, mit Leertaste oder Eingabe ablegen, mit Escape abbrechen.",
+        move: "Position {position} von {count}.",
+        drop: "Abgelegt an Position {position} von {count}.",
+        otherList: "In einer anderen Liste abgelegt, Position {position} von {count}.",
+        cancel: "Verschieben abgebrochen, zurück an Position {position} von {count}.",
+        refused: "Die Verschiebung wurde nicht gespeichert. Zurück an Position {position} von {count}."
+    },
+    en: {
+        lift: "Picked up, position {position} of {count}. Use the arrow keys to move, Space or Enter to drop, Escape to cancel.",
+        move: "Position {position} of {count}.",
+        drop: "Dropped at position {position} of {count}.",
+        otherList: "Dropped in another list, position {position} of {count}.",
+        cancel: "Move cancelled, back at position {position} of {count}.",
+        refused: "The move was not saved. Back at position {position} of {count}."
+    }
+};
+
+/** The language of the user's session, as a two-letter code. */
+function language(): string {
     const session = (window as any).mx && (window as any).mx.session;
     const locale = session && session.sessionData && session.sessionData.locale;
     const code: string = (locale && locale.code) || document.documentElement.lang || "en";
-    return labels[code.slice(0, 2).toLowerCase()] || labels.en;
+    return code.slice(0, 2).toLowerCase();
+}
+
+/** A built-in text in the language of the user's session. */
+function builtIn<T>(labels: Record<string, T>): T {
+    return labels[language()] || labels.en;
+}
+
+/** The built-in announcement for a move, in the language of the user's session. */
+function describeMove(event: MoveEvent): string {
+    const texts = builtIn(ANNOUNCEMENTS);
+    const template = event.kind === "drop" && event.otherList ? texts.otherList : texts[event.kind];
+    return template.replace("{position}", String(event.position)).replace("{count}", String(event.count));
 }
 
 function classes(...names: Array<string | undefined>): string {
@@ -140,6 +189,7 @@ function RowHandle(props: DragDropContainerProps): ReactElement {
     const anchor = useRef<HTMLSpanElement>(null);
     const registration = useRef<ItemHandle | null>(null);
     const owner = useRef<HTMLElement | null>(null);
+    const instructionsId = useId();
     const saving = useRef<PendingSave | null>(null);
     const latest = useRef(props);
     latest.current = props;
@@ -148,7 +198,8 @@ function RowHandle(props: DragDropContainerProps): ReactElement {
     const automatic = !advanced || props.sequencing === "automatic";
     const sort = props.sortAttribute;
     const whole = props.dragBy === "row";
-    // Without the whole row as a surface the grip is the only way to drag, so it is always shown then.
+    // Without the whole row as a surface the grip is the only way to drag, so it is always shown then. A hidden
+    // grip is still there for the keyboard: it shows when it gets the focus.
     const grip = props.showHandle || !whole;
     // Automatic sequencing writes the sort attribute, so a user who may not write it cannot reorder.
     const locked = automatic && !!sort && sort.status === "available" && sort.readOnly;
@@ -200,7 +251,7 @@ function RowHandle(props: DragDropContainerProps): ReactElement {
         key: advanced && props.itemKey && props.itemKey.value ? props.itemKey.value : "",
         sortValue: sort && sort.value !== undefined ? sort.value.toString() : undefined,
         disabled,
-        handle: grip ? anchor.current : null,
+        handle: anchor.current,
         whole,
         optimistic: true,
         animate: props.animateChanges,
@@ -213,7 +264,8 @@ function RowHandle(props: DragDropContainerProps): ReactElement {
                   return false;
               }
             : info => runRowDrop(latest.current.onDrop, info),
-        assign: canAssign ? assign : null
+        assign: canAssign ? assign : null,
+        describe: describeMove
     });
 
     // The row is rendered by the list around this widget, so it is found in the DOM, not passed in.
@@ -275,18 +327,23 @@ function RowHandle(props: DragDropContainerProps): ReactElement {
 
     useActionFinished(props.onDrop, owner);
 
-    if (!grip) {
-        return <span ref={anchor} className="dragdrop-anchor" aria-hidden="true" />;
-    }
     return (
         <span
             ref={anchor}
-            className={classes("dragdrop-handle", locked ? "dragdrop-handle--locked" : undefined, props.class)}
+            className={classes(
+                "dragdrop-handle",
+                grip ? undefined : "dragdrop-handle--hidden",
+                locked ? "dragdrop-handle--locked" : undefined,
+                props.class
+            )}
             style={props.style}
             role="button"
-            tabIndex={disabled ? -1 : props.tabIndex ?? 0}
+            // Also when the row cannot be moved: a keyboard user then still hears why (the label says so).
+            tabIndex={props.tabIndex ?? 0}
             aria-label={label}
+            aria-describedby={disabled ? undefined : instructionsId}
             aria-disabled={disabled || undefined}
+            aria-pressed={disabled ? undefined : false}
             title={label}
             onKeyDown={event => {
                 if (registration.current) {
@@ -302,6 +359,9 @@ function RowHandle(props: DragDropContainerProps): ReactElement {
             onClick={event => event.stopPropagation()}
         >
             <Grip />
+            <span id={instructionsId} className="dragdrop-visually-hidden">
+                {builtIn(INSTRUCTIONS)}
+            </span>
         </span>
     );
 }

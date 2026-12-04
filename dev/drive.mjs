@@ -383,6 +383,60 @@ if (what === "lists" || what === "all") {
     end = await settled(STATUS);
     report("Left and Right do nothing in a list that runs down", end.order.join("|") === before.join("|") && end.styles === 0, end.order.join(" | "));
 
+    // --- Screen readers and focus (WCAG 4.1.3, 4.1.2, 2.4.3) ------------------------------------------------
+    const live = () => page.evaluate(() => (document.getElementById("dragdrop-live-region") || {}).textContent || "");
+    const focusedRow = () =>
+        page.evaluate(() => {
+            const row = document.activeElement && document.activeElement.closest("[data-dragdrop-row]");
+            return row ? window.robot.nameOf(row) : document.activeElement ? document.activeElement.tagName : "";
+        });
+    before = await order(STATUS);
+    const handle2 = `${STATUS}:nth-child(2) .dragdrop-handle`;
+    await page.focus(handle2);
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(120);
+    let said = await live();
+    const pressed = await page.getAttribute(handle2, "aria-pressed");
+    report("picking up is announced with the place", said === `Picked up, position 2 of ${before.length}.`, said);
+    report("the grip shows as pressed while the row is picked up", pressed === "true", pressed);
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(120);
+    said = await live();
+    report("a move is announced", said === `position 3 of ${before.length}.`, said);
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(120);
+    said = await live();
+    report("the drop is announced", said === `Dropped at position 3 of ${before.length}.`, said);
+    end = await settled(STATUS);
+    const moved = before[1];
+    let focused = await focusedRow();
+    report("after the list re-renders the focus is still on the moved row", focused === moved, focused);
+    const handleOfMoved = await page.evaluate(
+        name => window.robot.rows("#status-list > .widget-gallery-item").find(r => window.robot.nameOf(r) === name).querySelector(".dragdrop-handle").getAttribute("aria-pressed"),
+        moved
+    );
+    report("the grip is no longer pressed after the drop", handleOfMoved === "false", handleOfMoved);
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(120);
+    said = await live();
+    report("Escape is announced with the place the row went back to", said === `Cancelled, position 3 of ${before.length}.`, said);
+    await settled(STATUS);
+
+    await open({ refuse: true });
+    before = await order(STATUS);
+    await page.focus(handle2);
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Space");
+    // Nothing reloads after a refusal: the preview is undone a while after the action finished.
+    await page.waitForFunction(() => /^Not saved/.test((document.getElementById("dragdrop-live-region") || {}).textContent || ""), null, { timeout: 6000 }).catch(() => {});
+    end = await settled(STATUS);
+    said = await live();
+    report("a refused move is announced", said === `Not saved, position 2 of ${before.length}.`, said);
+    await open();
+
     // --- Between lists --------------------------------------------------------------------------------------
     const cards = lane => `#board .lane:nth-child(${lane}) .widget-gallery-item`;
     const lanes = () => page.evaluate(() => window.harness.lanes().join(" "));

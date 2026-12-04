@@ -16,7 +16,8 @@
     padding: 4px 3px;
     border-radius: 4px;
     vertical-align: middle;
-    color: var(--dragdrop-handle-color, #98a2b3);
+    /* #667085 is 5:1 on white and 4.5:1 on a light grey row: WCAG 1.4.11 asks 3:1 for a control. */
+    color: var(--dragdrop-handle-color, #667085);
     cursor: grab;
     /* A touch that starts on the grip drags the row; it never scrolls the page. */
     touch-action: none;
@@ -35,17 +36,48 @@
 }
 
 .dragdrop-handle:hover,
-.dragdrop-handle:focus-visible {
-    color: var(--dragdrop-handle-hover-color, #475467);
+.dragdrop-handle:focus-visible,
+.dragdrop-handle[aria-pressed="true"] {
+    color: var(--dragdrop-handle-hover-color, #344054);
     background-color: var(--dragdrop-handle-hover-background, rgba(16, 24, 40, 0.06));
 }
 
-.dragdrop-handle:focus {
+.dragdrop-handle:focus:not(:focus-visible) {
     outline: none;
 }
 
+/* A solid ring of 2px at 4.5:1 on white (WCAG 1.4.11 and 2.4.7). An outline, so it also shows in forced colours. */
 .dragdrop-handle:focus-visible {
-    box-shadow: 0 0 0 2px var(--dragdrop-focus-color, rgba(46, 144, 250, 0.5));
+    outline: 2px solid var(--dragdrop-focus-color, #1570ef);
+    outline-offset: 1px;
+}
+
+/* "Show six dots" off: the grip is not drawn, but a keyboard user still tabs to it, and then it shows. */
+.dragdrop-handle--hidden:not(:focus) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* Text for screen readers only (the instructions of the grip, the live region). */
+.dragdrop-visually-hidden,
+.dragdrop-live-region {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
 }
 
 .dragdrop-handle[aria-disabled="true"] {
@@ -95,7 +127,7 @@ html.dragdrop-active * {
 }
 
 .dragdrop-ghost .dragdrop-handle {
-    color: var(--dragdrop-handle-hover-color, #475467);
+    color: var(--dragdrop-handle-hover-color, #344054);
 }
 
 /* The drop zone the dragged row is over. */

@@ -14,6 +14,7 @@
 // Only a row that went to another list makes the next drag wait: its copy stands in for a row that does not
 // exist there yet, which cannot be measured.
 
+import { keepFocus, report } from "./announce";
 import { autoScroll, resetAutoScroll } from "./autoscroll";
 import { Box, boxContainer, containerOrigin, isContents, Point, screenRect } from "./geometry";
 import { Ghost } from "./ghost";
@@ -137,6 +138,8 @@ class DragSession {
     private released = false;
     /** Set while the row glides to its place after the drop. */
     private landing: (() => void) | null = null;
+    /** The drag ends with the row put back (Escape, or the focus left the grip). */
+    private cancelled = false;
 
     /**
      * @param pointer where the pointer is now; null for a row picked up with the keyboard
@@ -162,6 +165,10 @@ class DragSession {
         this.markOver(zone, true);
         if (this.keyboard) {
             this.row.setAttribute(LIFTED_ATTRIBUTE, "");
+            this.pressHandle(true);
+            if (this.targetIndex >= 0) {
+                this.say("lift");
+            }
         } else {
             this.ghost = new Ghost(this.row);
             hideRow(this.row);
@@ -190,6 +197,28 @@ class DragSession {
             this.models.set(zone.el, model);
         }
         return model;
+    }
+
+    /** The grip shows as pressed while the row is picked up with the keyboard. */
+    private pressHandle(pressed: boolean): void {
+        const handle = this.entry.options.handle;
+        if (handle) {
+            handle.setAttribute("aria-pressed", pressed ? "true" : "false");
+        }
+    }
+
+    /** Tells a screen reader user where the row is now. */
+    private say(kind: "lift" | "move" | "drop" | "cancel"): void {
+        const model = this.models.get(this.targetZone.el);
+        if (!model || this.targetIndex < 0) {
+            return;
+        }
+        report(this.row, {
+            kind,
+            position: this.targetIndex + 1,
+            count: model.slotCount,
+            otherList: this.targetZone.el !== this.sourceZone.el
+        });
     }
 
     private markOver(zone: Zone, over: boolean): void {
@@ -338,6 +367,8 @@ class DragSession {
         }
         const index = Math.max(0, Math.min(model.slotCount - 1, this.targetIndex + (back ? -places : places)));
         this.setTarget(this.sourceZone, index);
+        // Also at the start or end of the list, where nothing moved: the user hears they are there.
+        this.say("move");
     }
 
     /** The lists re-rendered during the drag: measure again on the next frame. */
@@ -411,6 +442,11 @@ class DragSession {
         }
     }
 
+    /** The place the row was dropped at, 0-based in the list it went to. */
+    get droppedAt(): number {
+        return this.targetIndex;
+    }
+
     /** True while the row glides to its place after the drop. */
     get isLanding(): boolean {
         return this.landing !== null;
@@ -433,6 +469,7 @@ class DragSession {
             this.abort();
             return;
         }
+        this.cancelled = true;
         this.setTarget(this.sourceZone, this.model(this.sourceZone).sourceIndex);
         this.land();
     }
@@ -460,12 +497,19 @@ class DragSession {
         }
         window.cancelAnimationFrame(this.frame);
         this.row.removeAttribute(LIFTED_ATTRIBUTE);
+        if (this.keyboard) {
+            this.pressHandle(false);
+        }
         document.documentElement.classList.remove(ACTIVE_CLASS);
         this.markOver(this.targetZone, false);
     }
 
     private complete(unchanged: boolean, target: ListModel, slot: Box): void {
         this.endDragging();
+        this.say(this.cancelled ? "cancel" : "drop");
+        if (this.keyboard) {
+            keepFocus(this.row, this.entry.options.key);
+        }
         if (unchanged) {
             this.release();
             settleLeftovers();
@@ -560,6 +604,20 @@ class DragSession {
         } else {
             window.setTimeout(finish, duration(landingMs(timing)));
         }
+    }
+
+    /** The drop was refused or never answered: the user hears that the row went back. */
+    refused(): void {
+        const source = this.models.get(this.sourceZone.el);
+        if (!source || !this.row.isConnected) {
+            return;
+        }
+        report(this.row, {
+            kind: "refused",
+            position: source.sourceIndex + 1,
+            count: source.slotCount,
+            otherList: false
+        });
     }
 
     /** The dragged row is gone (its list re-rendered without it): drop everything at once. */
@@ -669,7 +727,10 @@ class HeldDrop {
         const list = parent ? lists.get(parent) : undefined;
         const group = this.drag.entry.options.group;
         const now = parent ? rowsUnder(parent).filter(row => items.get(row)?.options.group === group) : [];
-        const arrived = !!this.order && now.length === this.order.length && now.every((row, i) => row === (this.order as HTMLElement[])[i]);
+        const arrived =
+            !!this.order &&
+            now.length === this.order.length &&
+            now.every((row, i) => row === (this.order as HTMLElement[])[i]);
         if (!arrived || !list) {
             // The last reload is still on its way (or a save was refused): it settles this drop, or the timer does.
             this.hurry();
@@ -683,6 +744,18 @@ class HeldDrop {
             this.release();
             startNext();
         }
+    }
+
+    /** The list reloaded with the row at its old place, not where it was dropped: the server refused the move. */
+    private wentBack(): boolean {
+        const parent = this.sourceParent;
+        if (!parent || !this.row.isConnected) {
+            return false;
+        }
+        const group = this.drag.entry.options.group;
+        const now = rowsUnder(parent).filter(row => items.get(row)?.options.group === group);
+        const index = now.indexOf(this.row);
+        return index !== this.drag.droppedAt && index === this.target.sourceIndex;
     }
 
     /** True when `el` is the row or the drop zone whose action this drop runs. */
@@ -759,6 +832,9 @@ class HeldDrop {
     reconciled(list: ListController): void {
         if (!this.crossList) {
             if (this.isSource(list)) {
+                if (this.wentBack()) {
+                    this.drag.refused();
+                }
                 this.finish("none");
             }
             return;
@@ -826,6 +902,7 @@ class HeldDrop {
             }
         });
         if (animate === "force") {
+            this.drag.refused();
             // The drops made since, and a drag that is going on, were made on top of this one: they go as well,
             // and everything slides back to what the lists really are.
             waiting.length = 0;
@@ -1122,7 +1199,9 @@ export function pointerDown(entry: ItemEntry, event: PointerEvent, onCopy?: "han
         return;
     }
     const handle = entry.options.handle;
-    const whole = onCopy ? onCopy === "row" : !(handle && event.target instanceof Node && handle.contains(event.target));
+    const whole = onCopy
+        ? onCopy === "row"
+        : !(handle && event.target instanceof Node && handle.contains(event.target));
     if (whole) {
         if (!entry.options.whole) {
             return;
@@ -1181,7 +1260,12 @@ export function keyDown(entry: ItemEntry, event: KeyboardEvent): void {
         session.drop();
     } else if (event.key === "Escape") {
         session.cancel();
-    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft" || event.key === "ArrowDown" || event.key === "ArrowRight") {
+    } else if (
+        event.key === "ArrowUp" ||
+        event.key === "ArrowLeft" ||
+        event.key === "ArrowDown" ||
+        event.key === "ArrowRight"
+    ) {
         session.arrow(event.key);
     } else {
         return;
