@@ -163,11 +163,10 @@ Hooks for app styles: `.dragdrop-handle`, `.dragdrop-handle--locked` (the user m
 
 ## Limits
 
-- **Accessibility.** There is keyboard support, but this widget alone does not make a list meet WCAG:
-  the keyboard moves a row within its own list only (not to another lane or group), a screen reader hears the handle
-  label but no position while the row moves, and there is no click-only alternative to dragging (WCAG 2.5.7). Keep
-  or add move buttons where you need that. Planned for a later version.
-- A row needs the six dots to be reachable by keyboard.
+- **Accessibility.** With the defaults the widget is built to meet WCAG 2.2 AA (keyboard, screen reader
+  announcements, the move menu, focus, contrast). With **Show six dots** off there is nothing to click, so mouse and
+  touch users have no way to move a row without dragging (2.5.7): keep the dots shown where that applies. A theme
+  colour of your own for the dots or the focus ring needs at least 3:1 against the row.
 - Automatic sequencing works within a list. Rows that move between drop zones need your own drop logic.
 - Automatic sequencing saves each changed row with its own request. That is fine for the lists people reorder by
   hand; for moves across hundreds of rows, use manual sequencing with one microflow.
