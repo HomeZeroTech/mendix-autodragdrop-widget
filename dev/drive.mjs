@@ -383,9 +383,104 @@ if (what === "lists" || what === "all") {
     end = await settled(STATUS);
     report("Left and Right do nothing in a list that runs down", end.order.join("|") === before.join("|") && end.styles === 0, end.order.join(" | "));
 
+    // --- Screen readers and focus (WCAG 4.1.3, 4.1.2, 2.4.3) ------------------------------------------------
+    const live = () => page.evaluate(() => (document.getElementById("dragdrop-live-region") || {}).textContent || "");
+    const focusedRow = () =>
+        page.evaluate(() => {
+            const row = document.activeElement && document.activeElement.closest("[data-dragdrop-row]");
+            return row ? window.robot.nameOf(row) : document.activeElement ? document.activeElement.tagName : "";
+        });
+    before = await order(STATUS);
+    const handle2 = `${STATUS}:nth-child(2) .dragdrop-handle`;
+    await page.focus(handle2);
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(120);
+    let said = await live();
+    const pressed = await page.getAttribute(handle2, "aria-pressed");
+    report("picking up is announced with the place", said === `Picked up, position 2 of ${before.length}.`, said);
+    report("the grip shows as pressed while the row is picked up", pressed === "true", pressed);
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(120);
+    said = await live();
+    report("a move is announced", said === `position 3 of ${before.length}.`, said);
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(120);
+    said = await live();
+    report("the drop is announced", said === `Dropped at position 3 of ${before.length}.`, said);
+    end = await settled(STATUS);
+    const moved = before[1];
+    let focused = await focusedRow();
+    report("after the list re-renders the focus is still on the moved row", focused === moved, focused);
+    const handleOfMoved = await page.evaluate(
+        name => window.robot.rows("#status-list > .widget-gallery-item").find(r => window.robot.nameOf(r) === name).querySelector(".dragdrop-handle").getAttribute("aria-pressed"),
+        moved
+    );
+    report("the grip is no longer pressed after the drop", handleOfMoved === "false", handleOfMoved);
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(120);
+    said = await live();
+    report("Escape is announced with the place the row went back to", said === `Cancelled, position 3 of ${before.length}.`, said);
+    await settled(STATUS);
+
+    await open({ refuse: true });
+    before = await order(STATUS);
+    await page.focus(handle2);
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Space");
+    // Nothing reloads after a refusal: the preview is undone a while after the action finished.
+    await page.waitForFunction(() => /^Not saved/.test((document.getElementById("dragdrop-live-region") || {}).textContent || ""), null, { timeout: 6000 }).catch(() => {});
+    end = await settled(STATUS);
+    said = await live();
+    report("a refused move is announced", said === `Not saved, position 2 of ${before.length}.`, said);
+    await open();
+
+    // --- Moves without dragging (WCAG 2.5.7) ----------------------------------------------------------------
+    await open();
+    const rowAt = i => `document.querySelectorAll("#status-list > .widget-gallery-item")[${i}]`;
+    const menuMove = (i, choice) => page.evaluate(`window.harness.move(${rowAt(i)}, ${JSON.stringify(choice)})`);
+    before = await order(STATUS);
+    await menuMove(1, "down");
+    end = await settled(STATUS);
+    let expected = before.slice();
+    expected.splice(2, 0, expected.splice(1, 1)[0]);
+    report("menu: Move down", end.order.join("|") === expected.join("|") && end.styles === 0, end.order.join(" | "));
+    await menuMove(3, "first");
+    end = await settled(STATUS);
+    expected.splice(0, 0, expected.splice(3, 1)[0]);
+    report("menu: Move to top", end.order.join("|") === expected.join("|") && end.styles === 0, end.order.join(" | "));
+    await menuMove(0, "last");
+    end = await settled(STATUS);
+    expected.push(expected.shift());
+    report("menu: Move to bottom", end.order.join("|") === expected.join("|") && end.styles === 0, end.order.join(" | "));
+    said = await live();
+    report("menu: the move is announced", said === `Dropped at position ${expected.length} of ${expected.length}.`, said);
+    const firstOptions = await page.evaluate(`window.harness.moveOptions(${rowAt(0)})`);
+    report("menu: knows the place of the row", firstOptions && firstOptions.index === 0 && firstOptions.count === expected.length, JSON.stringify(firstOptions));
+
     // --- Between lists --------------------------------------------------------------------------------------
     const cards = lane => `#board .lane:nth-child(${lane}) .widget-gallery-item`;
     const lanes = () => page.evaluate(() => window.harness.lanes().join(" "));
+    {
+        await page.evaluate(() => document.querySelector("#board").scrollIntoView({ block: "center" }));
+        const lanesBefore = await lanes();
+        const options = await page.evaluate(() => window.harness.moveOptions(document.querySelector("#board .lane:nth-child(1) .widget-gallery-item")));
+        report("menu: offers the other lanes by name", options && options.zones.length === 4, JSON.stringify(options));
+        await page.evaluate(() => window.harness.move(document.querySelector("#board .lane:nth-child(1) .widget-gallery-item"), "#board .lane:nth-child(2)"));
+        await page.waitForTimeout(1500);
+        await settled("#board .lane:nth-child(2) .widget-gallery-item");
+        const lanesAfter = await lanes();
+        const count = (text, i) => Number(text.split(" ")[i].split(":")[1]);
+        const left = await page.evaluate(() => window.robot.leftovers());
+        report(
+            "menu: Move to another lane",
+            count(lanesAfter, 0) === count(lanesBefore, 0) - 1 && count(lanesAfter, 1) === count(lanesBefore, 1) + 1 && left.styles === 0 && left.copies === 0,
+            `${lanesBefore} -> ${lanesAfter} ${JSON.stringify(left)}`
+        );
+        await open();
+    }
     await page.evaluate(() => document.querySelector("#board").scrollIntoView({ block: "center" }));
     const centre = async selector => page.evaluate(sel => window.robot.middle(document.querySelector(sel)), selector);
     const card = await page.evaluate(sel => window.robot.nameOf(document.querySelector(sel)), cards(1));

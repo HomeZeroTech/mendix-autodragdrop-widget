@@ -1,12 +1,25 @@
 // The engine's public surface. It knows nothing about Mendix or React: it is handed DOM elements (rows, handles,
 // drop zones) and callbacks, so the widget and the development harness drive it the same way.
 
-import { actionFinished, focusLost, itemArrived, itemGone, keyDown, pointerDown } from "./session";
+import {
+    actionFinished,
+    focusLost,
+    itemArrived,
+    itemGone,
+    keyDown,
+    MoveChoice,
+    moveOptions,
+    MoveOptions,
+    moveRow,
+    pointerDown
+} from "./session";
 import { ensureList, lists, releaseList } from "./list";
 import { ItemEntry, ItemOptions, items, ZoneEntry, ZoneOptions, zones } from "./registry";
 import { forget, showRow } from "./motion";
 
 export type { DropInfo, ItemOptions, ZoneOptions } from "./registry";
+export type { MoveEvent } from "./announce";
+export type { MoveChoice, MoveOptions } from "./session";
 export { EASINGS } from "./motion";
 
 const ROW_ATTRIBUTE = "data-dragdrop-row";
@@ -20,6 +33,10 @@ export interface ItemHandle {
     update(options: ItemOptions): void;
     keyDown(event: KeyboardEvent): void;
     focusLost(): void;
+    /** What a move menu for this row can offer now; null when it cannot be moved now. */
+    moveOptions(): MoveOptions | null;
+    /** Moves the row without dragging (from a menu). False when it cannot be moved now. */
+    move(choice: MoveChoice): boolean;
     unregister(): void;
 }
 
@@ -67,6 +84,12 @@ export function registerItem(row: HTMLElement, options: ItemOptions): ItemHandle
         },
         focusLost(): void {
             focusLost(entry);
+        },
+        moveOptions(): MoveOptions | null {
+            return moveOptions(entry);
+        },
+        move(choice: MoveChoice): boolean {
+            return moveRow(entry, choice);
         },
         unregister(): void {
             if (surface) {

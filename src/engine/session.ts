@@ -14,8 +14,9 @@
 // Only a row that went to another list makes the next drag wait: its copy stands in for a row that does not
 // exist there yet, which cannot be measured.
 
+import { keepFocus, report } from "./announce";
 import { autoScroll, resetAutoScroll } from "./autoscroll";
-import { Box, boxContainer, containerOrigin, isContents, Point, screenRect } from "./geometry";
+import { Box, boxContainer, byDocumentOrder, containerOrigin, isContents, Point, screenRect } from "./geometry";
 import { Ghost } from "./ghost";
 import { ListController, lists, onListMutated } from "./list";
 import { ListModel } from "./model";
@@ -137,13 +138,19 @@ class DragSession {
     private released = false;
     /** Set while the row glides to its place after the drop. */
     private landing: (() => void) | null = null;
+    /** The drag ends with the row put back (Escape, or the focus left the grip). */
+    private cancelled = false;
 
     /**
      * @param pointer where the pointer is now; null for a row picked up with the keyboard
      * @param pressed where the pointer went down. The row is held at that spot, however far the pointer has
      *                travelled before the drag started (a fast flick can cover a lot between two events).
      */
-    constructor(readonly entry: ItemEntry, zone: Zone, pointer: Point | null, pressed?: Point) {
+    /**
+     * @param quiet a move chosen from the menu: nothing is picked up as far as the user is concerned, so the
+     *              pick-up is not announced
+     */
+    constructor(readonly entry: ItemEntry, zone: Zone, pointer: Point | null, pressed?: Point, quiet = false) {
         this.row = entry.row;
         this.group = entry.options.group;
         this.keyboard = pointer === null;
@@ -162,6 +169,10 @@ class DragSession {
         this.markOver(zone, true);
         if (this.keyboard) {
             this.row.setAttribute(LIFTED_ATTRIBUTE, "");
+            this.pressHandle(true);
+            if (this.targetIndex >= 0 && !quiet) {
+                this.say("lift");
+            }
         } else {
             this.ghost = new Ghost(this.row);
             hideRow(this.row);
@@ -190,6 +201,29 @@ class DragSession {
             this.models.set(zone.el, model);
         }
         return model;
+    }
+
+    /** The grip shows as pressed while the row is picked up with the keyboard. */
+    private pressHandle(pressed: boolean): void {
+        const handle = this.entry.options.handle;
+        if (handle) {
+            handle.setAttribute("aria-pressed", pressed ? "true" : "false");
+        }
+    }
+
+    /** Tells a screen reader user where the row is now. */
+    private say(kind: "lift" | "move" | "drop" | "cancel"): void {
+        const model = this.models.get(this.targetZone.el);
+        if (!model || this.targetIndex < 0) {
+            return;
+        }
+        report(this.row, {
+            kind,
+            position: this.targetIndex + 1,
+            count: model.slotCount,
+            otherList: this.targetZone.el !== this.sourceZone.el,
+            list: this.targetZone.entry ? this.targetZone.entry.options.label || this.targetZone.entry.options.key : ""
+        });
     }
 
     private markOver(zone: Zone, over: boolean): void {
@@ -297,7 +331,7 @@ class DragSession {
                 model.resize(model.isSource ? "shrink" : "none");
             }
         });
-        if (this.keyboard && source.isSource) {
+        if (this.keyboard && target === source) {
             const slot = target.slotBox(this.targetIndex);
             const box = source.boxes[source.sourceIndex];
             setOffset(this.row, slot.x - box.x, slot.y - box.y, true);
@@ -338,6 +372,25 @@ class DragSession {
         }
         const index = Math.max(0, Math.min(model.slotCount - 1, this.targetIndex + (back ? -places : places)));
         this.setTarget(this.sourceZone, index);
+        // Also at the start or end of the list, where nothing moved: the user hears they are there.
+        this.say("move");
+    }
+
+    /**
+     * A move chosen from the menu: the row goes to `zone` at once, at a place counted from the start (or, when
+     * negative, from the end: -1 is last).
+     */
+    goTo(zone: Zone, index: number): void {
+        const model = this.model(zone);
+        const last = model.slotCount - 1;
+        this.setTarget(zone, Math.max(0, Math.min(last, index < 0 ? last + 1 + index : index)));
+        this.drop();
+    }
+
+    /** The place the row is at now, 0-based, and how many places its list has. */
+    get place(): { index: number; count: number } {
+        const model = this.model(this.sourceZone);
+        return { index: model.sourceIndex, count: model.slotCount };
     }
 
     /** The lists re-rendered during the drag: measure again on the next frame. */
@@ -411,6 +464,11 @@ class DragSession {
         }
     }
 
+    /** The place the row was dropped at, 0-based in the list it went to. */
+    get droppedAt(): number {
+        return this.targetIndex;
+    }
+
     /** True while the row glides to its place after the drop. */
     get isLanding(): boolean {
         return this.landing !== null;
@@ -433,6 +491,7 @@ class DragSession {
             this.abort();
             return;
         }
+        this.cancelled = true;
         this.setTarget(this.sourceZone, this.model(this.sourceZone).sourceIndex);
         this.land();
     }
@@ -460,12 +519,19 @@ class DragSession {
         }
         window.cancelAnimationFrame(this.frame);
         this.row.removeAttribute(LIFTED_ATTRIBUTE);
+        if (this.keyboard) {
+            this.pressHandle(false);
+        }
         document.documentElement.classList.remove(ACTIVE_CLASS);
         this.markOver(this.targetZone, false);
     }
 
     private complete(unchanged: boolean, target: ListModel, slot: Box): void {
         this.endDragging();
+        this.say(this.cancelled ? "cancel" : "drop");
+        if (this.keyboard) {
+            keepFocus(this.row, this.entry.options.key);
+        }
         if (unchanged) {
             this.release();
             settleLeftovers();
@@ -560,6 +626,21 @@ class DragSession {
         } else {
             window.setTimeout(finish, duration(landingMs(timing)));
         }
+    }
+
+    /** The drop was refused or never answered: the user hears that the row went back. */
+    refused(): void {
+        const source = this.models.get(this.sourceZone.el);
+        if (!source || !this.row.isConnected) {
+            return;
+        }
+        report(this.row, {
+            kind: "refused",
+            position: source.sourceIndex + 1,
+            count: source.slotCount,
+            otherList: false,
+            list: ""
+        });
     }
 
     /** The dragged row is gone (its list re-rendered without it): drop everything at once. */
@@ -669,7 +750,10 @@ class HeldDrop {
         const list = parent ? lists.get(parent) : undefined;
         const group = this.drag.entry.options.group;
         const now = parent ? rowsUnder(parent).filter(row => items.get(row)?.options.group === group) : [];
-        const arrived = !!this.order && now.length === this.order.length && now.every((row, i) => row === (this.order as HTMLElement[])[i]);
+        const arrived =
+            !!this.order &&
+            now.length === this.order.length &&
+            now.every((row, i) => row === (this.order as HTMLElement[])[i]);
         if (!arrived || !list) {
             // The last reload is still on its way (or a save was refused): it settles this drop, or the timer does.
             this.hurry();
@@ -683,6 +767,18 @@ class HeldDrop {
             this.release();
             startNext();
         }
+    }
+
+    /** The list reloaded with the row at its old place, not where it was dropped: the server refused the move. */
+    private wentBack(): boolean {
+        const parent = this.sourceParent;
+        if (!parent || !this.row.isConnected) {
+            return false;
+        }
+        const group = this.drag.entry.options.group;
+        const now = rowsUnder(parent).filter(row => items.get(row)?.options.group === group);
+        const index = now.indexOf(this.row);
+        return index !== this.drag.droppedAt && index === this.target.sourceIndex;
     }
 
     /** True when `el` is the row or the drop zone whose action this drop runs. */
@@ -759,6 +855,9 @@ class HeldDrop {
     reconciled(list: ListController): void {
         if (!this.crossList) {
             if (this.isSource(list)) {
+                if (this.wentBack()) {
+                    this.drag.refused();
+                }
                 this.finish("none");
             }
             return;
@@ -826,6 +925,7 @@ class HeldDrop {
             }
         });
         if (animate === "force") {
+            this.drag.refused();
             // The drops made since, and a drag that is going on, were made on top of this one: they go as well,
             // and everything slides back to what the lists really are.
             waiting.length = 0;
@@ -1122,7 +1222,9 @@ export function pointerDown(entry: ItemEntry, event: PointerEvent, onCopy?: "han
         return;
     }
     const handle = entry.options.handle;
-    const whole = onCopy ? onCopy === "row" : !(handle && event.target instanceof Node && handle.contains(event.target));
+    const whole = onCopy
+        ? onCopy === "row"
+        : !(handle && event.target instanceof Node && handle.contains(event.target));
     if (whole) {
         if (!entry.options.whole) {
             return;
@@ -1157,6 +1259,76 @@ export function pointerDown(entry: ItemEntry, event: PointerEvent, onCopy?: "han
     startListening();
 }
 
+// --- Moves without dragging (WCAG 2.5.7) -------------------------------------------------------------------
+
+/** Where a row can be moved from its menu: up, down, to the start or end, or to another list. */
+export type MoveChoice = "up" | "down" | "first" | "last" | { zone: HTMLElement };
+
+/** What the menu of a row can offer right now. */
+export interface MoveOptions {
+    /** 0-based place of the row in its list, and the number of rows there. */
+    index: number;
+    count: number;
+    /** The other drop zones of its group the row could go to, in page order. */
+    zones: Array<{ el: HTMLElement; label: string }>;
+}
+
+/** What the menu of `entry` can offer; null when the row cannot be moved now (disabled, or a move is pending). */
+export function moveOptions(entry: ItemEntry): MoveOptions | null {
+    if (entry.options.disabled || session || press || mustWait() || !entry.row.isConnected) {
+        return null;
+    }
+    const zone = zoneOf(entry.row, entry.options.group);
+    if (!zone) {
+        return null;
+    }
+    const rows = rowsIn(zone);
+    const others: Array<{ el: HTMLElement; label: string }> = [];
+    zones.forEach(other => {
+        if (
+            other.el !== zone.el &&
+            other.options.group === entry.options.group &&
+            !other.options.disabled &&
+            other.el.isConnected
+        ) {
+            others.push({ el: other.el, label: other.options.label || other.options.key });
+        }
+    });
+    others.sort((a, b) => byDocumentOrder(a.el, b.el));
+    return { index: rows.indexOf(entry.row), count: rows.length, zones: others };
+}
+
+/**
+ * Moves a row without dragging it, the same way a drop does (the drop actions run, the move is announced, the
+ * focus stays on the grip).
+ *
+ * @returns false when the row cannot be moved now
+ */
+export function moveRow(entry: ItemEntry, choice: MoveChoice): boolean {
+    if (!moveOptions(entry)) {
+        return false;
+    }
+    const zone = zoneOf(entry.row, entry.options.group);
+    if (!zone) {
+        return false;
+    }
+    let target = zone;
+    if (typeof choice === "object") {
+        const other = zones.get(choice.zone);
+        if (!other || other.options.group !== entry.options.group || other.options.disabled) {
+            return false;
+        }
+        target = zoneFromEntry(other);
+    }
+    const drag = new DragSession(entry, zone, null, undefined, true);
+    session = drag;
+    const at = drag.place.index;
+    const index = choice === "up" ? at - 1 : choice === "down" ? at + 1 : choice === "first" ? 0 : -1;
+    // Up from the first place stays first (-1 would mean last to goTo); down from the last stays last.
+    drag.goTo(target, typeof choice === "object" ? -1 : choice === "up" ? Math.max(0, index) : index);
+    return true;
+}
+
 /** A key was pressed while a row's handle has focus. */
 export function keyDown(entry: ItemEntry, event: KeyboardEvent): void {
     if (entry.options.disabled) {
@@ -1181,7 +1353,12 @@ export function keyDown(entry: ItemEntry, event: KeyboardEvent): void {
         session.drop();
     } else if (event.key === "Escape") {
         session.cancel();
-    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft" || event.key === "ArrowDown" || event.key === "ArrowRight") {
+    } else if (
+        event.key === "ArrowUp" ||
+        event.key === "ArrowLeft" ||
+        event.key === "ArrowDown" ||
+        event.key === "ArrowRight"
+    ) {
         session.arrow(event.key);
     } else {
         return;
